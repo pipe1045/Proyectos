@@ -1,0 +1,844 @@
+import { useState, useEffect } from 'react';
+import { collection, onSnapshot, query, orderBy, addDoc, serverTimestamp, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { db } from '../firebaseConfig';
+import '../styles/CyberStyles.css';
+
+export default function DashboardPedidos() {
+  const [productos, setProductos] = useState([]);
+  const [pedidos, setPedidos] = useState([]);
+  const [reloj, setReloj] = useState('');
+
+  // Formulario Pedidos
+  const [solicitante, setSolicitante] = useState('');
+  const [observaciones, setObservaciones] = useState('');
+  const [cantidadPedido, setCantidadPedido] = useState(1);
+  const [carritoTemporal, setCarritoTemporal] = useState([]);
+
+  // Buscador Avanzado de Productos (Filtro en selector)
+  const [busquedaProducto, setBusquedaProducto] = useState('');
+  const [productoSeleccionado, setProductoSeleccionado] = useState(null);
+  const [mostrarDropdownProds, setMostrarDropdownProds] = useState(false);
+
+  // Sección Expandible de Productos (Catálogo)
+  const [mostrarFormProd, setMostrarFormProd] = useState(false);
+  const [idProductoEditando, setIdProductoEditando] = useState(null); 
+  const [prodNombre, setProdNombre] = useState('');
+  const [prodDescripcion, setProdDescripcion] = useState('');
+  const [prodCantidad, setProdCantidad] = useState('');
+  const [prodPrecio, setProdPrecio] = useState('');
+  const [prodCategoria, setProdCategoria] = useState(''
+    
+  );
+
+  // Filtros de Historial (Inicializa con la fecha de hoy)
+  const [mostrarCalendario, setMostrarCalendario] = useState(false);
+  const [fechaFiltro, setFechaFiltro] = useState(() => {
+    const ahora = new Date();
+    const año = ahora.getFullYear();
+    const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dia = String(ahora.getDate()).padStart(2, '0');
+    return `${año}-${mes}-${dia}`;
+  });
+  const [busquedaPedidoTexto, setBusquedaPedidoTexto] = useState('');
+
+  // Control de Acordeón (IDs de pedidos expandidos)
+  const [pedidoExpandidoId, setPedidoExpandidoId] = useState(null);
+
+  // Formulario despacho pedidso 
+  const [modalDespacho, setModalDespacho] = useState({ visible: false, pedidoId: null, productos: [] });
+  const [cantidadesDespachadas, setCantidadesDespachadas] = useState({});
+  const [comentarioDespacho, setComentarioDespacho] = useState('');
+  
+  // Control de Seguridad Avanzado y Comentario de Validación
+  const [modalSeguridad, setModalSeguridad] = useState({ 
+    visible: false, 
+    tipo: '', 
+    accion: null, 
+    targetId: null, 
+    data: null 
+  });
+  const [inputClave, setInputClave] = useState('');
+  const [comentarioValidacion, setComentarioValidacion] = useState('');
+// UBICACIÓN: Entre las líneas 30-40 (antes de los useEffect)
+    // Ubicación: Dentro de DashboardPedidos.jsx, antes de los useEffect
+const descargarExcel = (pedido) => {
+    const estiloTabla = `
+        <style>
+            .header { background-color: #00ced1; color: white; font-weight: bold; text-align: center; }
+            .celda { border: 1px solid #000; padding: 10px; text-align: left; }
+            .titulo { font-size: 18px; font-weight: bold; }
+        </style>
+    `;
+    let htmlContent = `<html><head><meta charset="UTF-8">${estiloTabla}</head><body><table>
+        <tr><td colspan="3" class="titulo">Pedido: ${pedido.id.toUpperCase()}</td></tr>
+        <tr class="header"><td>Producto</td><td>Categoría</td><td>Cantidad</td></tr>`;
+    
+    htmlContent += pedido.productos.split(', ').map(p => {
+        const match = p.match(/(\d+)x (.+) \[Cat: (.+)\]/);
+        return `<tr><td class="celda">${match ? match[2] : p}</td>
+                    <td class="celda">${match ? match[3] : 'General'}</td>
+                    <td class="celda">${match ? match[1] : 1}</td></tr>`;
+    }).join("");
+    
+    htmlContent += "</table></body></html>";
+    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-excel' });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `Pedido_${pedido.id}.xls`;
+    link.click();
+
+};
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const ahora = new Date();
+      setReloj(`${ahora.toLocaleTimeString('es-CO')} - ${ahora.toLocaleDateString('es-CO')}`);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const qPedidos = query(collection(db, 'pedidos'), orderBy('fecha_creacion', 'desc'));
+    const unsubscribePedidos = onSnapshot(qPedidos, (snapshot) => {
+      setPedidos(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    });
+
+    const unsubscribeProductos = onSnapshot(collection(db, 'productos'), (snapshot) => {
+      const listaProds = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      listaProds.sort((a, b) => (a.customId || 0) - (b.customId || 0));
+      setProductos(listaProds);
+    });
+    
+    return () => {
+      unsubscribePedidos();
+      unsubscribeProductos();
+    };
+  }, []);
+
+  const toggleExpandirPedido = (id) => {
+    setPedidoExpandidoId(pedidoExpandidoId === id ? null : id);
+  };
+
+  const limpiarFormProducto = () => {
+    setIdProductoEditando(null);
+    setProdNombre('');
+    setProdDescripcion('');
+    setProdCantidad('');
+    setProdPrecio('');
+    setProdCategoria('');
+  };
+
+  const prepararEdicionProducto = (producto) => {
+    setMostrarFormProd(true);
+    setIdProductoEditando(producto.id);
+    setProdNombre(producto.nombre || '');
+    setProdDescripcion(producto.descripcion || '');
+    setProdCantidad(producto.cantidad !== undefined ? String(producto.cantidad) : '');
+    setProdPrecio(producto.precio !== undefined ? String(producto.precio) : '');
+    setProdCategoria(producto.categoria || '');
+    
+  };
+
+  const manejarGuardarProducto = async () => {
+    if (!prodNombre.trim()) return alert("⚠️ El campo 'Nombre del producto' es obligatorio.");
+    
+    const datosProducto = {
+      nombre: prodNombre.trim(),
+      descripcion: prodDescripcion.trim() || 'Sin descripción',
+      cantidad: prodCantidad ? parseInt(prodCantidad) : 0,
+      precio: prodPrecio ? parseFloat(prodPrecio) : 0,
+      categoria: prodCategoria.trim() || 'General'
+    };
+
+    if (idProductoEditando) {
+      solicitarAutorizacionProducto('guardar_edicion', idProductoEditando, datosProducto);
+    } else {
+      await guardarNuevoProducto(datosProducto);
+    }
+  };
+
+  const guardarNuevoProducto = async (datos) => {
+    const sgteId = productos.length + 1;
+    try {
+      await addDoc(collection(db, 'productos'), {
+        customId: sgteId,
+        ...datos,
+        fecha_registro: serverTimestamp()
+      });
+      limpiarFormProducto();
+      setMostrarFormProd(false);
+    } catch (err) {
+      console.error("Error al crear producto en la BD:", err);
+    }
+     
+  };
+
+  const agregarAlCarrito = () => {
+    if (!productoSeleccionado) return alert("Por favor, seleccione un producto mediante el buscador.");
+    
+    const nuevoItem = {
+      idUnico: Date.now() + Math.random(), 
+      nombre: productoSeleccionado.nombre,
+      categoria: productoSeleccionado.categoria || 'Gral',
+      cantidad: cantidadPedido,
+      precioUnitario: productoSeleccionado.precio || 0
+    };
+
+    setCarritoTemporal([...carritoTemporal, nuevoItem]);
+    setProductoSeleccionado(null);
+    setBusquedaProducto('');
+    setCantidadPedido(1);
+  };
+
+  const eliminarDelCarrito = (idUnico) => {
+    setCarritoTemporal(carritoTemporal.filter(item => item.idUnico !== idUnico));
+  };
+
+ // UBICACIÓN: Dentro de la función lanzarPedido (al principio)
+const lanzarPedido = async () => {
+    const clave = prompt("🔐 Ingrese clave (Yurany 0011 / Ana 0033):");
+    if (clave !== '0011' && clave !== '0033') return alert("⚠️ Clave incorrecta, despacho cancelado.");
+        
+    const ahora = new Date();
+    const año = ahora.getFullYear();
+    const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dia = String(ahora.getDate()).padStart(2, '0');
+    const fechaFormateada = `${año}-${mes}-${dia}`;
+
+    const stringProductos = carritoTemporal
+      .map(item => `${item.cantidad}x ${item.nombre} [Cat: ${item.categoria}]`)
+      .join(', ');
+
+    try {
+      await addDoc(collection(db, 'pedidos'), {
+        solicitante: solicitante.trim(),
+        productos: stringProductos,
+        observaciones: observaciones.trim(),
+        estado: 'pendiente',
+        validadoPor: '',
+        comentario_validacion: '',
+        fecha: fechaFormateada, 
+        hora: ahora.toLocaleTimeString('es-CO'),
+        fecha_creacion: serverTimestamp()
+      });
+      
+      setSolicitante(''); 
+      setObservaciones(''); 
+      setCarritoTemporal([]);
+    } catch (error) {
+      console.error("Error al registrar pedido:", error);
+    }
+  };
+
+  const solicitarAutorizacionPedido = (accion, id, data = null) => {
+    setModalSeguridad({ visible: true, tipo: 'pedido', accion, targetId: id, data });
+    setInputClave('');
+    setComentarioValidacion('');
+  };
+
+  const solicitarAutorizacionProducto = (accion, id, data = null) => {
+    setModalSeguridad({ visible: true, tipo: 'producto', accion, targetId: id, data });
+    setInputClave('');
+  };
+
+  const procesarAccionSegura = async () => {
+    const { tipo, accion, targetId, data } = modalSeguridad;
+
+    if (tipo === 'producto') {
+      if (inputClave !== 'pipe4510') {
+        alert("⚠️ Clave de seguridad incorrecta para gestión de productos.");
+        return;
+      }
+      try {
+        if (accion === 'borrar') {
+          await deleteDoc(doc(db, 'productos', targetId));
+          limpiarFormProducto();
+        } else if (accion === 'guardar_edicion') {
+          const docRef = doc(db, 'productos', targetId);
+          await updateDoc(docRef, {
+            nombre: data.nombre,
+            descripcion: data.descripcion,
+            customId: data.customId,
+            cantidad: data.cantidad,
+            precio: data.precio,
+            categoria: data.categoria
+          });
+          limpiarFormProducto();
+          setMostrarFormProd(false);
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    if (tipo === 'pedido') {
+      let operadorFirma = '';
+      if (inputClave === '0011') operadorFirma = 'Yurany';
+      else if (inputClave === '0022') operadorFirma = 'Lizet';
+      else if (inputClave === 'pipe4510') operadorFirma = 'Sandra';
+
+      if (accion === 'estado') {
+        if (!operadorFirma) {
+          alert("⚠️ Clave operativa no reconocida. Operación rechazada.");
+          return;
+        }
+        try {
+          await updateDoc(doc(db, 'pedidos', targetId), { 
+            estado: data, 
+            validadoPor: operadorFirma,
+            comentario_validacion: comentarioValidacion.trim() || ''
+          });
+        } catch (e) { console.error(e); }
+      }
+
+      if (accion === 'editar' || accion === 'borrar') {
+        if (inputClave !== 'pipe4510') {
+          alert("⚠️ Permiso denegado. Solo la clave administrativa puede alterar pedidos.");
+          return;
+        }
+        try {
+          if (accion === 'borrar') await deleteDoc(doc(db, 'pedidos', targetId));
+          if (accion === 'editar') {
+            const nuevoSol = prompt("Modificar Nombre Solicitante:", data.solicitante);
+            if (nuevoSol) await updateDoc(doc(db, 'pedidos', targetId), { solicitante: nuevoSol.trim() });
+          }
+        } catch (e) { console.error(e); }
+      }
+    }
+
+    if (tipo === 'eliminar_validacion') {
+      if (inputClave !== 'pipe4510') {
+        alert("⚠️ Solo la clave de administración (Sandra) puede revocar una validación.");
+        return;
+      }
+      try {
+        await updateDoc(doc(db, 'pedidos', targetId), { estado: 'pendiente', validadoPor: '', comentario_validacion: '' });
+      } catch (e) { console.error(e); }
+    }
+
+    setModalSeguridad({ visible: false, tipo: '', accion: null, targetId: null, data: null });
+    setInputClave('');
+    setComentarioValidacion('');
+  };
+
+  const productosFiltradosBusqueda = productos.filter(p => 
+    p.nombre.toLowerCase().includes(busquedaProducto.toLowerCase()) ||
+    (p.categoria && p.categoria.toLowerCase().includes(busquedaProducto.toLowerCase()))
+  );
+
+  const pedidosFiltrados = pedidos.filter(p => {
+    const cumpleFecha = fechaFiltro ? p.fecha === fechaFiltro : true;
+    const cumpleTexto = busquedaPedidoTexto 
+      ? p.solicitante.toLowerCase().includes(busquedaPedidoTexto.toLowerCase()) || 
+        p.id.toLowerCase().includes(busquedaPedidoTexto.toLowerCase()) ||
+        (p.productos && p.productos.toLowerCase().includes(busquedaPedidoTexto.toLowerCase()))
+      : true;
+    return cumpleFecha && cumpleTexto;
+  });
+
+  const totalPedidos = pedidosFiltrados.length;
+  const pendientes = pedidosFiltrados.filter(p => p.estado === 'pendiente' || !p.estado).length;
+  const enProceso = pedidosFiltrados.filter(p => p.estado === 'en-proceso').length;
+  // Fuera del return y fuera del map
+const abrirDespacho = (pedido) => {
+    const clave = prompt("🔐 Clave de Despacho (Lizet 0022 / Rigoberto 0033 / Juliana 0044):");
+    if (['0022', '0033', '0044'].includes(clave)) {
+        const prods = pedido.productos.split(', ').map(p => ({ nombre: p }));
+        setModalDespacho({ visible: true, pedidoId: pedido.id, productos: prods });
+    } else {
+        alert("⚠️ Acceso denegado.");
+    }
+};
+
+const guardarDespacho = async () => {
+    await updateDoc(doc(db, 'pedidos', modalDespacho.pedidoId), {
+        despacho: cantidadesDespachadas,
+        notaDespacho: comentarioDespacho,
+        estado: 'despachado'
+    });
+    setModalDespacho({ visible: false, pedidoId: null, productos: [] });
+};
+
+  return (
+    <div className="app-container" style={{ position: 'relative', overflowX: 'hidden' }}>
+      
+      <div style={{
+        position: 'fixed',
+        top: 0, left: 0, right: 0, bottom: 0,
+        zIndex: -1,
+        pointerEvents: 'none',
+        background: 'radial-gradient(circle at 10% 20%, rgba(6, 29, 41, 1) 0%, rgba(11, 11, 17, 1) 90%)'
+      }}>
+        <div style={{ position: 'absolute', top: '15%', left: '10%', width: '350px', height: '350px', background: 'rgba(0, 206, 209, 0.08)', borderRadius: '50%', filter: 'blur(90px)' }}></div>
+        <div style={{ position: 'absolute', bottom: '20%', right: '5%', width: '400px', height: '400px', background: 'rgba(30, 144, 255, 0.05)', borderRadius: '50%', filter: 'blur(100px)' }}></div>
+      </div>
+
+
+
+      <style>{`
+        .app-container {
+          display: flex;
+          min-height: 100vh;
+          flex-direction: row;
+        }
+        .sidebar {
+          width: 260px;
+          flex-shrink: 0;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          padding: 20px;
+          background: rgba(14, 20, 31, 0.85);
+          backdrop-filter: blur(10px);
+          border-right: 1px solid rgba(0, 206, 209, 0.15);
+        }
+        .main-content {
+          flex: 1;
+          padding: 20px;
+          overflow-y: auto;
+        }
+        .workspace-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 25px;
+        }
+        .panel-registro {
+          background: rgba(16, 28, 41, 0.75) !important;
+          border: 1px solid rgba(0, 206, 209, 0.3) !important;
+          box-shadow: 0 0 20px rgba(0, 206, 209, 0.1), inset 0 0 15px rgba(0, 206, 209, 0.05);
+          border-radius: 12px;
+          padding: 20px;
+        }
+        .panel-registro input[type="text"], 
+        .panel-registro input[type="number"], 
+        .panel-registro textarea {
+          border: 1px solid rgba(0, 206, 209, 0.25) !important;
+          background: rgba(7, 15, 26, 0.7) !important;
+          color: #e0f7fa !important;
+          border-radius: 6px !important;
+          transition: all 0.3s ease;
+        }
+        .panel-registro input:focus, .panel-registro textarea:focus {
+          border-color: #00ced1 !important;
+          box-shadow: 0 0 8px rgba(0, 206, 209, 0.4) !important;
+          outline: none;
+        }
+        .btn-aquamarina {
+          background: linear-gradient(135deg, #00ced1 0%, #008b8b 100%) !important;
+          color: #fff !important;
+          font-weight: bold !important;
+          border: none !important;
+          box-shadow: 0 0 10px rgba(0, 206, 209, 0.2);
+          cursor: pointer;
+          transition: all 0.3s ease;
+        }
+        .btn-aquamarina:hover {
+          filter: brightness(1.1);
+          box-shadow: 0 0 15px rgba(0, 206, 209, 0.4);
+        }
+        
+        @media (max-width: 1024px) {
+          .workspace-grid {
+            grid-template-columns: 1fr;
+            gap: 20px;
+          }
+        }
+        @media (max-width: 768px) {
+          .app-container {
+            flex-direction: column;
+          }
+          .sidebar {
+            width: 100%;
+            height: auto;
+            border-right: none;
+            border-bottom: 1px solid rgba(0, 206, 209, 0.15);
+            flex-direction: row;
+            align-items: center;
+            padding: 12px 20px;
+            box-sizing: border-box;
+          }
+          .sidebar > div {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+          }
+          .brand-title {
+            margin: 0 !important;
+            font-size: 1.3rem;
+          }
+          .menu-list {
+            margin: 0 !important;
+          }
+          .main-content {
+            padding: 12px;
+          }
+        }
+      `}</style>
+
+
+      <main className="main-content">
+        <div className="view-container" style={{marginTop:'20px'}}>
+          <div className="workspace-grid">
+            
+            <div className="panel panel-registro">
+              <h3 className="panel-sub-title" style={{ color: '#00ced1', textShadow: '0 0 10px rgba(0,206,209,0.2)' }}>Registrar Pedido</h3>
+              <label style={{color:'#b0e0e6', fontSize:'0.8rem', fontWeight: '500'}}>Nombre de quien solicita</label>
+              <input type="text" value={solicitante} onChange={(e) => setSolicitante(e.target.value)} placeholder="Ej: Juan Pérez" />
+
+              <label style={{color:'#b0e0e6', fontSize:'0.8rem', fontWeight: '500'}}>Buscar e Inyectar Artículo</label>
+              <div style={{display:'grid', gridTemplateColumns:'1fr 80px', gap:'10px', position:'relative'}}>
+                <div style={{position:'relative'}}>
+                  <input 
+                    type="text" 
+                    value={productoSeleccionado ? productoSeleccionado.nombre : busquedaProducto}
+                    placeholder="Escriba para buscar artículo..."
+                    onChange={(e) => {
+                      setBusquedaProducto(e.target.value);
+                      if (productoSeleccionado) setProductoSeleccionado(null);
+                      setMostrarDropdownProds(true);
+                    }}
+                    onFocus={() => setMostrarDropdownProds(true)}
+                  />
+                  {mostrarDropdownProds && busquedaProducto && (
+                    <div style={{position:'absolute', top:'100%', left:0, right:0, background:'#0b1521', border:'1px solid rgba(0,206,209,0.3)', borderRadius:'4px', zIndex:10, maxHeight:'180px', overflowY:'auto', marginTop:'2px'}}>
+                      {productosFiltradosBusqueda.length === 0 ? (
+                        <div style={{padding:'8px', fontSize:'0.8rem', color:'var(--color-muted)'}}>Sin coincidencias</div>
+                      ) : (
+                        productosFiltradosBusqueda.map(p => (
+                          <div 
+                            key={p.id} 
+                            onClick={() => {
+                              setProductoSeleccionado(p);
+                              setMostrarDropdownProds(false);
+                            }}
+                            style={{padding:'8px', cursor:'pointer', fontSize:'0.85rem', borderBottom:'1px solid rgba(255,255,255,0.03)', color:'#fff'}}
+                            onMouseEnter={(e) => e.target.style.background = 'rgba(0,206,209,0.15)'}
+                            onMouseLeave={(e) => e.target.style.background = 'transparent'}
+                          >
+                            #{p.customId} - <strong>{p.nombre}</strong> <span style={{color:'var(--color-muted)'}}>{p.categoria || 'Gral'}</span> — ${p.precio}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+                <input type="number" value={cantidadPedido} onChange={(e) => setCantidadPedido(parseInt(e.target.value) || 1)} min="1" />
+              </div>
+
+              <button className="btn-submit" style={{background:'transparent', border:'1px solid #00ced1', marginTop:'8px', marginBottom:'15px', color:'#00ced1', fontWeight:'500'}} onClick={agregarAlCarrito}>
+                + Agregar al Carrito
+              </button>
+
+              <label style={{color:'#b0e0e6', fontSize:'0.8rem', fontWeight: '500'}}>Artículos en Cola Actual:</label>
+              <div style={{background:'rgba(7,16,26,0.6)', border:'1px solid rgba(0,206,209,0.15)', borderRadius:'6px', padding:'10px', minHeight:'60px', marginBottom:'15px', fontSize:'0.85rem'}}>
+                {carritoTemporal.length === 0 ? (
+                  <span style={{color:'var(--color-muted)', fontStyle:'italic'}}>Carrito vacío. Busque y agregue productos arriba.</span>
+                ) : (
+                  <div style={{display:'flex', flexDirection:'column', gap:'6px'}}>
+                    {carritoTemporal.map(item => (
+                      <div key={item.idUnico} style={{display:'flex', justifyContent:'space-between', background:'rgba(0,206,209,0.04)', padding:'6px 8px', borderRadius:'4px', alignItems:'center', border:'1px solid rgba(0,206,209,0.1)'}}>
+                        <span>🔥 <strong style={{color:'#00ced1'}}>{item.cantidad}x</strong> {item.nombre} <small style={{color:'var(--color-muted)'}}>[{item.categoria}]</small></span>
+                        <span onClick={() => eliminarDelCarrito(item.idUnico)} style={{color:'var(--color-red)', cursor:'pointer', fontWeight:'bold', fontSize:'0.8rem', padding:'0 4px'}}>✕</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              
+              <label style={{color:'#b0e0e6', fontSize:'0.8rem', fontWeight: '500'}}>Observaciones</label>
+              <textarea value={observaciones} onChange={(e) => setObservaciones(e.target.value)} rows="2" placeholder="Notas adicionales sobre la entrega..." />
+              
+              <button className="btn-submit btn-aquamarina" style={{ marginTop: '10px' }} onClick={lanzarPedido}>Despachar y Guardar Pedido</button>
+
+              {!mostrarFormProd ? (
+                <button className="btn-expand-prod" style={{ color: '#b0e0e6' }} onClick={() => { limpiarFormProducto(); setMostrarFormProd(true); }}>
+                  ⚙️ Configurar e Inyectar Catálogo
+                </button>
+              ) : (
+                <div style={{marginTop:'20px', padding:'15px', background:'rgba(7,16,26,0.8)', borderRadius:'6px', border:'1px solid rgba(0,206,209,0.2)'}}>
+                  <h4 style={{margin:'0 0 12px 0', fontSize:'0.9rem', color:'var(--color-green)'}}>
+                    {idProductoEditando ? `✏️ Editando Ítem #${productos.find(p=>p.id===idProductoEditando)?.customId}` : `🟢 Añadir Ítem #${productos.length + 1}`}
+                  </h4>
+                  <label style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>Nombre del producto *</label>
+                  <input type="text" value={prodNombre} onChange={(e) => setProdNombre(e.target.value)} placeholder="Obligatorio" />
+
+                  <label style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>📄 Descripción</label>
+                  <input type="text" value={prodDescripcion} onChange={(e) => setProdDescripcion(e.target.value)} placeholder="Opcional" />
+
+                  <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px'}}>
+                    <div>
+                      <label style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>📦 Cantidad</label>
+                      <input type="number" value={prodCantidad} onChange={(e) => setProdCantidad(e.target.value)} placeholder="0" />
+                    </div>
+                    <div>
+                      <label style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>💲 Precio</label>
+                      <input type="number" value={prodPrecio} onChange={(e) => setProdPrecio(e.target.value)} placeholder="0" />
+                    </div>
+                  </div>
+
+                  <label style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>🗂️ Categoría</label>
+                  <input type="text" value={prodCategoria} onChange={(e) => setProdCategoria(e.target.value)} placeholder="Ej: Bebidas, Aseo" />
+
+                  <button className="btn-submit btn-aquamarina" style={{padding:'8px', marginBottom:'10px', width:'100%'}} onClick={manejarGuardarProducto}>
+                    {idProductoEditando ? 'Actualizar Cambios en BD' : 'Inyectar Producto Nuevo'}
+                  </button>
+                  {idProductoEditando && (
+                    <button className="btn-secondary" style={{padding:'6px', marginBottom:'10px', background:'transparent', border:'1px solid var(--color-muted)', color:'#fff', width:'100%', borderRadius:'4px', cursor:'pointer'}} onClick={limpiarFormProducto}>Cancelar Edición</button>
+                  )}
+
+                  <div style={{maxHeight:'150px', overflowY:'auto', fontSize:'0.8rem'}}>
+                    {productos.map(p => (
+                      <div key={p.id} style={{display:'flex', justifyContent:'space-between', padding:'6px 0', borderBottom:'1px solid rgba(255,255,255,0.05)', alignItems:'center'}}>
+                        <span>#{p.customId} <strong>{p.nombre}</strong> <small style={{color:'var(--color-muted)'}}>(${p.precio || 0})</small></span>
+                        <div>
+                          <span style={{cursor:'pointer', color:'var(--color-orange)', marginRight:'12px'}} onClick={() => prepararEdicionProducto(p)}>✏️</span>
+                          <span style={{cursor:'pointer', color:'var(--color-red)'}} onClick={() => solicitarAutorizacionProducto('borrar', p.id)}>🗑️</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <button className="btn-expand-prod" style={{border:'none', marginTop:'10px'} } onClick={() => { limpiarFormProducto(); setMostrarFormProd(false); }}>Cerrar Panel</button>
+                </div>
+              )}
+            </div>
+
+            <div className="panel" style={{ background: 'rgba(14, 22, 33, 0.75)', border: '1px solid rgba(255,255,255,0.05)' }}>
+              <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'10px'}}>
+                <h3 className="panel-sub-title" style={{margin:0}}>Historial de Transmisiones</h3>
+                <button onClick={() => setMostrarCalendario(!mostrarCalendario)} style={{padding:'4px 10px', fontSize:'0.8rem', background:'transparent', border:'1px solid var(--color-muted)', color:'#fff', borderRadius:'4px', cursor:'pointer'}}>
+                  {mostrarCalendario ? '📅 Ocultar Fecha' : '📅 Filtrar Fecha'}
+                </button>
+              </div>
+
+              <div style={{display:'grid', gridTemplateColumns:'repeat(3, 1fr)', gap:'8px', marginBottom:'12px', textAlign:'center'}}>
+                <div style={{background:'rgba(255,255,255,0.02)', padding:'6px', borderRadius:'6px', border:'1px solid rgba(255,255,255,0.05)'}}>
+                  <div style={{fontSize:'0.7rem', color:'var(--color-muted)'}}>TOTAL FILTRADOS</div>
+                  <div style={{fontSize:'1.1rem', fontWeight:'bold', color:'#fff'}}>{totalPedidos}</div>
+                </div>
+                <div style={{background:'rgba(255,165,0,0.05)', padding:'6px', borderRadius:'6px', border:'1px solid rgba(255,165,0,0.15)'}}>
+                  <div style={{fontSize:'0.7rem', color:'var(--color-orange)'}}>PENDIENTES</div>
+                  <div style={{fontSize:'1.1rem', fontWeight:'bold', color:'var(--color-orange)'}}>{pendientes}</div>
+                </div>
+                <div style={{background:'rgba(0,255,255,0.05)', padding:'6px', borderRadius:'6px', border:'1px solid rgba(0,255,255,0.15)'}}>
+                  <div style={{fontSize:'0.7rem', color:'var(--color-blue)'}}>EN PROCESO</div>
+                  <div style={{fontSize:'1.1rem', fontWeight:'bold', color:'var(--color-blue)'}}>{enProceso}</div>
+                </div>
+              </div>
+
+              <input 
+                type="text" 
+                value={busquedaPedidoTexto}
+                onChange={(e) => setBusquedaPedidoTexto(e.target.value)}
+                placeholder="🔍 Buscar por solicitante, ID o artículo..."
+                style={{marginBottom:'12px', padding:'8px', fontSize:'0.85rem'}}
+              />
+
+              {mostrarCalendario && (
+                <div style={{background:'rgba(255,255,255,0.03)', padding:'10px', borderRadius:'6px', marginBottom:'15px', border:'1px solid rgba(255,255,255,0.05)', display:'flex', gap:'10px', alignItems:'center'}}>
+                  <input type="date" value={fechaFiltro} onChange={(e) => setFechaFiltro(e.target.value)} style={{flex:1, padding:'6px', fontSize:'0.9rem'}} />
+                  {fechaFiltro && <button onClick={() => setFechaFiltro('')} style={{padding:'6px 10px', background:'rgba(255,0,0,0.2)', border:'none', color:'#fff', borderRadius:'4px', cursor:'pointer', fontSize:'0.8rem'}}>Limpiar</button>}
+                </div>
+              )}
+
+            <div className="contenedor-scroll" style={{ maxHeight: '600px', overflowY: 'auto' }}>                {pedidosFiltrados.length === 0 ? (
+                  <div style={{textAlign:'center', color:'var(--color-muted)', padding:'20px', fontSize:'0.9rem'}}>No hay transmisiones para los filtros aplicados.</div>
+                  
+                ) : (
+    
+                  pedidosFiltrados.map(pedido => {
+                    const estaExpandido = pedidoExpandidoId === pedido.id;
+                    const esAceptado = pedido.estado === 'aceptada';
+                    return (
+                      <div 
+                        key={pedido.id} 
+                        className={`pedido-card ${pedido.estado || 'pendiente'}`}
+                        style={{
+                          padding: '0px', 
+                          overflow: 'hidden', 
+                          transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+                          borderLeftWidth: '4px'
+                        }}
+                      >
+                        <div 
+                          onClick={() => toggleExpandirPedido(pedido.id)}
+                          style={{
+                            padding: '10px 14px', 
+                            display: 'flex', 
+                            justifyContent: 'space-between', 
+                            alignItems: 'center', 
+                            cursor: 'pointer',
+                            background: estaExpandido ? 'rgba(255,255,255,0.03)' : 'transparent',
+                            userSelect: 'none'
+                          }}
+                        >
+                          <div style={{display:'flex', alignItems:'center', gap:'10px'}}>
+                            <span style={{fontSize:'0.75rem', color:'var(--color-muted)'}}>{pedido.hora}</span>
+                            <span style={{fontWeight: 600, color:'#fff', fontSize:'0.95rem'}}>👤 {pedido.solicitante}</span>
+                          </div>
+                          
+                          <div style={{display:'flex', alignItems:'center', gap:'12px'}}>
+                            <span className={`status-badge-mini ${pedido.estado || 'pendiente'}`} style={{
+                              fontSize:'0.65rem', 
+                              textTransform:'uppercase', 
+                              padding:'2px 6px', 
+                              borderRadius:'4px', 
+                              fontWeight:'bold',
+                              background: pedido.estado === 'aceptada' ? 'rgba(0,255,0,0.1)' : pedido.estado === 'en-proceso' ? 'rgba(0,255,255,0.1)' : 'rgba(255,165,0,0.1)',
+                              color: pedido.estado === 'aceptada' ? '#00ff00' : pedido.estado === 'en-proceso' ? '#00ffff' : '#ffa500'
+                            }}>
+                              {pedido.estado || 'pendiente'}
+                            </span>
+                            <span style={{fontSize:'0.8rem', color:'var(--color-muted)'}}>{estaExpandido ? '▲' : '▼'}</span>
+                          </div>
+                        </div>
+
+                        <div style={{
+                          maxHeight: estaExpandido ? 'none' : '0px',
+                          opacity: estaExpandido ? 1 : 0,
+                          transition: 'all 0.25s ease-in-out',
+                          overflow: 'visible', 
+                          padding: estaExpandido ? '14px' : '0px 14px',
+                          borderTop: estaExpandido ? '1px solid rgba(255,255,255,0.05)' : 'none',
+                          background: 'rgba(0, 0, 0, 0.1)'
+                        }}>
+                          <div style={{fontSize:'0.75rem', color:'var(--color-muted)', marginBottom:'6px', display:'flex', justifyContent:'space-between'}}>
+                            <span>📅 Fecha Emisión: {pedido.fecha}</span>
+                            <span>HASH ID: {pedido.id.toUpperCase()}</span>
+                          </div>
+
+                          <div className="prod-list" style={{background:'rgba(255,255,255,0.02)', padding:'8px', borderRadius:'4px', margin:'8px 0', fontSize:'0.9rem', color:'#e0e0e6'}}>
+                            📦 <strong>Items:</strong> {pedido.productos}
+                          </div>
+
+                          {pedido.observaciones && (
+                            <div className="obs-text" style={{fontSize:'0.85rem', borderLeft:'2px solid var(--color-muted)', paddingLeft:'6px', margin:'8px 0'}}>
+                              💬 <strong>Obs. Iniciales:</strong> {pedido.observaciones}
+                            </div>
+                          )}
+
+                          {pedido.comentario_validacion && (
+                            <div className="obs-text" style={{fontSize:'0.85rem', borderLeft:'2px solid #00ced1', paddingLeft:'6px', margin:'8px 0', color: '#b0e0e6'}}>
+                              📢 <strong>Nota de Validación:</strong> {pedido.comentario_validacion}
+                            </div>
+                          )}
+                          
+                          {pedido.validadoPor && (
+                            <div style={{fontSize:'0.75rem', marginTop:'8px', fontStyle:'italic', background:'rgba(0,0,0,0.2)', padding:'4px 8px', borderRadius:'4px', display:'inline-block'}}>
+                              🔑 Operador de Firma: <strong>{pedido.validadoPor}</strong>
+                            </div>
+                          )}
+
+                          <div className="action-buttons" style={{marginTop:'12px', display:'flex', flexWrap:'wrap', gap:'6px'}}>
+                            {!esAceptado ? (
+                              <>
+                                <button onClick={() => solicitarAutorizacionPedido('estado', pedido.id, 'aceptada')}>✔️ Aceptar</button>
+                                <button onClick={() => solicitarAutorizacionPedido('estado', pedido.id, 'en-proceso')}>⏳ Proceso</button>
+                                <button onClick={() => solicitarAutorizacionPedido('estado', pedido.id, 'rechazada')}>❌ Rechazar</button>
+                                <button onClick={() => solicitarAutorizacionPedido('editar', pedido.id, pedido)}>✏️ Editar</button>
+                                <button onClick={() => solicitarAutorizacionPedido('borrar', pedido.id)} style={{borderColor:'var(--color-red)'}}>🗑️ Borrar</button>
+                                <button onClick={() => descargarExcel(pedido)}>📄 Descargar Excel</button>
+                                <button onClick={() => abrirDespacho(pedido)}>📦 Despachado</button>
+                                <button onClick={() => {
+                                  if (!pedido.despacho) {
+                                    alert("⚠️ No hay datos de despacho registrados.");
+                                    return;
+                                  }
+                                  // Abrimos directamente sin pedir clave
+                                  setModalSeguridad({
+                                    visible: true, 
+                                    tipo: 'verDespacho', 
+                                    targetId: pedido.id,
+                                    data: pedido
+                                  });
+                                }}>👁️ Ver/Descargar Despacho</button>
+  
+                              </>
+                            ) : (
+                              <span style={{color:'var(--color-green)', fontSize:'0.8rem', padding:'6px', fontStyle:'italic', background:'rgba(0,255,0,0.05)', borderRadius:'4px', border:'1px solid rgba(0,255,0,0.2)'}}>
+                                🔒 Pedido Aceptado (Solo Admin puede revocar)
+                              </span>
+                            )}
+                            
+                            {pedido.estado !== 'pendiente' && pedido.estado && (
+                              <button onClick={() => setModalSeguridad({ visible: true, tipo: 'eliminar_validacion', accion: 'reset', targetId: pedido.id })} style={{borderStyle:'dashed'}}>
+                                🔄 Revocar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </main>
+         {modalDespacho.visible && (
+  <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+    <div className="modal-content" style={{ background: '#0b1521', border: '1px solid #00ced1', padding: '25px', borderRadius: '12px', width: '90%', maxWidth: '400px', color: '#fff', boxShadow: '0 0 20px rgba(0,206,209,0.2)' }}>
+      <h3 style={{ color: '#00ced1', marginTop: 0 }}>📦 Detalle de Despacho</h3>
+      {modalDespacho.productos.map((p, idx) => (
+        <div key={idx} style={{ margin: '12px 0' }}>
+          <label style={{ fontSize: '0.8rem', color: '#b0e0e6' }}>{p.nombre}</label>
+          <input type="text" placeholder="Cant. o Peso..." 
+            onChange={(e) => setCantidadesDespachadas({...cantidadesDespachadas, [p.nombre]: e.target.value})}
+            style={{ width: '100%', padding: '10px', background: 'rgba(7,15,26,0.7)', border: '1px solid rgba(0,206,209,0.3)', borderRadius: '6px', color: '#fff', marginTop: '4px' }}
+          />
+        </div>
+      ))}
+      <textarea placeholder="Notas del despacho..." rows="3"
+        onChange={(e) => setComentarioDespacho(e.target.value)} 
+        style={{ width: '100%', padding: '10px', background: 'rgba(7,15,26,0.7)', border: '1px solid rgba(0,206,209,0.3)', borderRadius: '6px', color: '#fff', margin: '10px 0' }}
+      />
+      <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+        <button onClick={guardarDespacho} style={{ flex: 1, background: '#00ced1', border: 'none', padding: '10px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar Despacho</button>
+        <button onClick={() => setModalDespacho({visible: false})} style={{ flex: 1, background: 'transparent', border: '1px solid #555', borderRadius: '6px', color: '#fff', cursor: 'pointer' }}>Cancelar</button>
+      </div>
+    </div>
+  </div>
+)}         
+{modalSeguridad.visible && (
+        <div className="security-overlay">
+          {/* Aquí añadí overflowY: 'auto' al div que ya tenías */}
+          <div className="security-modal" style={{ border: '1px solid rgba(0, 206, 209, 0.4)', maxHeight: '85vh', overflowY: 'auto' }}>
+            {modalSeguridad.tipo === 'verDespacho' ? (
+              <>
+                <h3 style={{color:'#00ced1', marginTop: 0}}>📋 Detalles del Despacho</h3>
+                <div style={{ margin: '15px 0', padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '6px', fontSize: '0.85rem', color: '#ccc' }}>
+                   <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>
+                     {JSON.stringify(modalSeguridad.data?.despacho, null, 2)}
+                   </pre>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <button className="btn-submit" onClick={() => descargarExcel(modalSeguridad.data)}>📄 Descargar Excel</button>
+                  <button style={{background: 'transparent', border: '1px solid #ffa500', color: '#ffa500', padding: '8px', borderRadius: '4px', cursor: 'pointer'}} 
+                    onClick={() => {
+                      const clave = prompt("🔐 Ingrese clave  para EDITAR:");
+                      if(clave === 'pipe4510') { alert("Modo edición activado"); }
+                  }}>✏️ Editar Despacho</button>
+                  <button style={{background: 'transparent', border: '1px solid #ff4d4d', color: '#ff4d4d', padding: '8px', borderRadius: '4px', cursor: 'pointer'}} 
+                    onClick={() => {
+                      const clave = prompt("🔐 Ingrese clave  para ELIMINAR:");
+                      if(clave === 'pipe4510') { alert("Despacho eliminado"); }
+                  }}>🗑️ Eliminar Despacho</button>
+                  <button className="btn-expand-prod" onClick={() => setModalSeguridad({visible: false})}>Cerrar</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 style={{margin:'0 0 10px 0', color:'var(--color-orange)'}}>🔑 Verificación de Firma</h3>
+                {modalSeguridad.tipo === 'pedido' && (
+                   <input type="text" value={comentarioValidacion} onChange={(e) => setComentarioValidacion(e.target.value)} placeholder="Comentario..." />
+                )}
+                <input type="password" value={inputClave} onChange={(e) => setInputClave(e.target.value)} placeholder="••••" />
+                <button className="btn-submit" onClick={procesarAccionSegura}>Validar Firma</button>
+                <button className="btn-expand-prod" onClick={() => setModalSeguridad({visible: false})}>Cancelar</button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div> 
+  );
+};
+

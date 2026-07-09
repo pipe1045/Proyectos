@@ -73,21 +73,52 @@ const [valoresEditados, setValoresEditados] = useState({});
     const [editando, setEditando] = useState(false);
 const [valoresEdicion, setValoresEdicion] = useState({});
 const descargarExcel = (data) => {
-    // Si lo que viene es un pedido completo y tiene despacho
-    const datosADescargar = data.despacho ? data.despacho : data;
-    
-    // Convertimos a formato CSV o usamos tu librería de Excel actual
-    // Ejemplo rápido (puedes ajustar a tu lógica actual):
-    const contenido = typeof datosADescargar === 'object' 
-        ? JSON.stringify(datosADescargar, null, 2) 
-        : datosADescargar;
+    // 1. Definimos el estilo visual que quieres
+    const estiloTabla = `
+        <style>
+            .header { background-color: #00ced1; color: white; font-weight: bold; text-align: center; }
+            .celda { border: 1px solid #000; padding: 10px; text-align: left; }
+            .titulo { font-size: 18px; font-weight: bold; background-color: #f8f8f8; }
+        </style>
+    `;
+
+    // 2. Determinamos si estamos ante un Despacho o un Pedido
+    const esDespacho = data.despacho && typeof data.despacho === 'object';
+    const datos = esDespacho ? data.despacho : data;
+
+    let htmlContent = `<html><head><meta charset="UTF-8">${estiloTabla}</head><body><table>`;
+
+    if (esDespacho) {
+        // --- ESTRUCTURA PARA DESPACHO ---
+        htmlContent += `<tr><td colspan="2" class="titulo">Despacho ID: ${data.id.toUpperCase()}</td></tr>
+                        <tr class="header"><td>Producto</td><td>Cantidad/Detalle</td></tr>`;
         
-    const blob = new Blob([contenido], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `reporte_${data.id || 'despacho'}.csv`;
-    a.click();
+        htmlContent += Object.entries(datos).map(([prod, cant]) => {
+            return `<tr><td class="celda">${prod}</td><td class="celda">${cant}</td></tr>`;
+        }).join("");
+    } else {
+        // --- ESTRUCTURA PARA PEDIDO ORIGINAL ---
+        htmlContent += `<tr><td colspan="3" class="titulo">Pedido: ${data.id.toUpperCase()}</td></tr>
+                        <tr class="header"><td>Producto</td><td>Categoría</td><td>Cantidad</td></tr>`;
+        
+        if (data.productos) {
+            htmlContent += data.productos.split(', ').map(p => {
+                const match = p.match(/(\d+)x (.+) \[Cat: (.+)\]/);
+                return `<tr><td class="celda">${match ? match[2] : p}</td>
+                            <td class="celda">${match ? match[3] : 'General'}</td>
+                            <td class="celda">${match ? match[1] : 1}</td></tr>`;
+            }).join("");
+        }
+    }
+
+    htmlContent += "</table></body></html>";
+
+    // 3. Descarga como archivo .xls
+    const blob = new Blob([htmlContent], { type: 'application/vnd.ms-excel' });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${esDespacho ? 'Despacho' : 'Pedido'}_${data.id}.xls`;
+    link.click();
 };
   useEffect(() => {
     const timer = setInterval(() => {

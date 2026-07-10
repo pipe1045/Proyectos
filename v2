@@ -370,7 +370,7 @@ const lanzarPedido = async () => {
   const enProceso = pedidosFiltrados.filter(p => p.estado === 'en-proceso').length;
   // Fuera del return y fuera del map
 const abrirDespacho = (pedido) => {
-    const clave = prompt("🔐 Clave de Despacho (Lizet 0022 / Rigoberto 0033 / Juliana 0044):");
+    const clave = prompt("🔐 Clave de Despacho (Lizet  / Rigoberto  / Juliana ):");
     if (['0022', '0033', '0044'].includes(clave)) {
         const prods = pedido.productos.split(', ').map(p => ({ nombre: p }));
         setModalDespacho({ visible: true, pedidoId: pedido.id, productos: prods });
@@ -885,7 +885,9 @@ const guardarCambiosDespacho = async (pedidoId) => {
         onClick={() => {
           const clave = prompt("🔐 Ingrese clave para ELIMINAR:");
           if(clave === 'pipe4510') ejecutarBorradoDespacho(modalSeguridad.data.id);
+
       }}>🗑️ Eliminar Despacho</button>
+      
       
       <button className="btn-expand-prod" onClick={() => { setEditandoDespacho(false); setModalSeguridad({visible: false}) }}>Cerrar</button>
     </div>
